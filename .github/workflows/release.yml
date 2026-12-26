@@ -1,0 +1,41 @@
+name: Release
+
+# Trigger strictly on version tags; never triggered by pull requests.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build multi-arch release binaries and checksums
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          VERSION="${VERSION#v}" bash ./scripts/release.sh
+
+      - name: Publish GitHub Release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/cyberprobe-server-linux-amd64
+            dist/cyberprobe-server-linux-arm64
+            dist/cyberprobe-agent-linux-amd64
+            dist/cyberprobe-agent-linux-arm64
+            dist/checksums.txt
+            dist/release-manifest.json
+          generate_release_notes: true

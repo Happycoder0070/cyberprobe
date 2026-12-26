@@ -1,0 +1,60 @@
+# CyberProbe Generic Intrusion Detection Rules Example (Sanitized Placeholders Only)
+# Keep your real private IP/path/process rules in your private repository (e.g. cyberprobe-private)
+# and load them via agent.yaml -> rules_path.
+
+version: 1
+
+whitelist:
+  # RFC 5737 documentation placeholder IPs/CIDRs - replace with your real bastion/VPN IPs privately.
+  ips:
+    - "192.0.2.10"
+    - "198.51.100.0/24"
+  users:
+    - "ops-example"
+  process_names:
+    - "sshd"
+    - "systemd"
+  process_paths:
+    - "/usr/sbin/sshd"
+  services:
+    - "ssh.service"
+    - "cyberprobe-agent.service"
+  ssh_key_fingerprints:
+    - "SHA256:REPLACE_WITH_TRUSTED_KEY_FINGERPRINT"
+
+detectors:
+  ssh_key:
+    enabled: true
+    watch_paths:
+      - "/root/.ssh/authorized_keys"
+      - "/home/*/.ssh/authorized_keys"
+    severity: "high"
+
+  auth_log:
+    enabled: true
+    log_path: "/var/log/auth.log"
+    use_journald_fallback: true
+    # Bounded read per tick to protect 512MB-1GB RAM VPS nodes.
+    max_lines_per_tick: 400
+    alert_on_root_login: true
+    alert_on_non_whitelisted_ip: true
+    brute_force_threshold: 5
+    brute_force_window_sec: 300
+
+  process:
+    enabled: true
+    # Generic example patterns only; maintain private signatures in your private rules file.
+    suspicious_name_patterns:
+      - "xmrig"
+      - "kdevtmpfsi"
+    suspicious_path_prefixes:
+      - "/tmp/"
+      - "/dev/shm/"
+    # Keep false to avoid alert fatigue on normal short-lived host commands.
+    alert_on_new_baseline_diff: false
+
+  service:
+    enabled: true
+    unit_dirs:
+      - "/etc/systemd/system"
+    alert_on_new_service: true

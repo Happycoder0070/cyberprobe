@@ -1,0 +1,30 @@
+# CyberProbe Agent Example Configuration (Sanitized Placeholders Only)
+# Copy to configs/agent.yaml (gitignored) before filling in your server URL and node token.
+
+# Outbound WebSocket endpoint on your CyberProbe control plane (use wss:// in production).
+server_url: "wss://probe.example.com/ws/agent"
+
+# Strong random node token issued by cyberprobe-server (never commit real tokens).
+token: "REPLACE_WITH_NODE_TOKEN"
+
+# Optional external YAML/JSON rules & whitelist file (real rules stay in private repo).
+# Leave empty to use built-in generic safe defaults.
+rules_path: ""
+
+# Low-overhead defaults tuned for 512MB-1GB RAM Debian VPS nodes.
+collect_interval_sec: 5
+heartbeat_interval_sec: 15
+detect_interval_sec: 15
+disk_path: "/"
+
+# Keep false in production; set true only for local lab testing with self-signed TLS.
+tls_insecure_skip_verify: false
+
+# Signed atomic self-upgrade settings (mandatory SHA-256 + Ed25519 verification).
+# Generate a release keypair offline via: cyberprobe-server -gen-release-key
+upgrade:
+  public_key: "REPLACE_WITH_ED25519_PUBLIC_KEY_B64"
+  service_name: "cyberprobe-agent"
+  health_check_timeout_sec: 15
+  # Leave empty to auto-detect current running executable path.
+  binary_path: ""

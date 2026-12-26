@@ -1,0 +1,103 @@
+# ==========================================
+# CyberProbe .gitignore
+# ==========================================
+
+# --- Go 构建产物与测试文件 ---
+dist/
+bin/
+build/
+out/
+cyberprobe-server
+cyberprobe-agent
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.txt
+coverage.html
+*.tar.gz
+*.tar.xz
+*.zip
+checksums.txt.sig
+
+# --- Go 工作区与临时依赖（如本地调试使用） ---
+go.work
+go.work.sum
+# vendor/  # 如果你不打算提交 vendor 目录，可取消注释
+
+# --- SQLite 数据库与运行时数据 ---
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+data/
+runtime/
+logs/
+*.log
+*.pid
+
+# --- 真实配置与私有检测规则（仅提交 *.example.*） ---
+configs/*.yaml
+!configs/*.example.yaml
+configs/*.yml
+!configs/*.example.yml
+configs/*.json
+!configs/*.example.json
+configs/*.toml
+!configs/*.example.toml
+rules/private/
+private/
+*.local.*
+*.env
+.env.*
+!.env.example
+
+# --- 密钥、证书与签名私钥 ---
+*.pem
+*.key
+*.crt
+*.cer
+*.pfx
+*.p12
+*.der
+*.pub
+*.minisign
+*.age
+*.gpg
+id_rsa*
+id_ed25519*
+id_ecdsa*
+known_hosts*
+authorized_keys*
+
+# --- 敏感导出与未脱敏排查快照 ---
+exports/
+dumps/
+snapshots/
+*.pcap
+*.csv
+*.bak
+*.tmp
+*.swp
+
+# --- IDE 与系统临时文件 ---
+.vscode/
+.idea/
+*.sublime-workspace
+*.sublime-project
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- 本地开发规范、进度与个人留档（仅留本地，不入公共仓） ---
+DEVELOPMENT-PLAN.md
+PROGRESS.md
+setup_step.md
+Bug_report.md

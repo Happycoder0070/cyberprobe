@@ -1,0 +1,39 @@
+# CyberProbe Server Example Configuration (Sanitized Placeholders Only)
+# Copy to configs/server.yaml (gitignored) before editing for real deployments.
+
+listen_addr: "127.0.0.1:8080"
+
+# Public WSS endpoint shown in generated agent.yaml snippets (replace with your reverse proxy domain).
+public_ws_url: "wss://probe.example.com/ws/agent"
+
+db_path: "./data/cyberprobe.db"
+
+# Mark a node offline if no heartbeat or metrics frame arrives within this window.
+heartbeat_timeout_sec: 45
+
+# Tiered SQLite retention windows.
+raw_retention_days: 7
+hourly_retention_days: 90
+cleanup_interval_min: 60
+
+# Deduplicate identical open security events within this window (seconds).
+event_dedup_sec: 300
+
+# Web control-plane authentication.
+# Generate a salted password_hash with:
+#   cyberprobe-server -gen-password-hash
+admin:
+  username: "admin"
+  password_hash: ""
+  # Or set a strong password in your private server.yaml (never commit real passwords).
+  # password: "REPLACE_WITH_ADMIN_PASSWORD"
+  session_ttl_hours: 24
+
+# Asynchronous Telegram Bot API alerting (never commit real tokens or chat IDs).
+telegram:
+  enabled: false
+  bot_token: "REPLACE_WITH_BOT_TOKEN"
+  chat_id: "REPLACE_WITH_CHAT_ID"
+  min_severity: "warn"
+  cooldown_sec: 300
+  api_base_url: "https://api.telegram.org"
