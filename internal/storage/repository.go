@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -45,10 +46,18 @@ type MetricRaw struct {
 	NetTxBps   int64   `json:"net_tx_bps"`
 }
 
+// MonthlyTraffic represents a node's cumulative RX/TX bytes for a calendar month (YYYY-MM).
+type MonthlyTraffic struct {
+	Month   string `json:"month"`
+	RxBytes int64  `json:"rx_bytes"`
+	TxBytes int64  `json:"tx_bytes"`
+}
+
 // NodeSummary combines a Node record with its most recent telemetry sample (if any).
 type NodeSummary struct {
 	Node
-	LatestMetric *MetricRaw `json:"latest_metric,omitempty"`
+	LatestMetric   *MetricRaw      `json:"latest_metric,omitempty"`
+	MonthlyTraffic *MonthlyTraffic `json:"monthly_traffic,omitempty"`
 }
 
 // CreateNode inserts a new node record storing only the hashed token.
@@ -118,12 +127,20 @@ func (s *Store) FindActiveNodeByTokenHash(ctx context.Context, tokenHash string)
 	return n, nil
 }
 
-// ListNodesWithLatestMetrics returns all nodes along with their latest metrics_raw snapshot.
+// ListNodesWithLatestMetrics returns all nodes along with their latest metrics_raw snapshot
+// and current UTC calendar-month traffic totals.
 func (s *Store) ListNodesWithLatestMetrics(ctx context.Context) ([]NodeSummary, error) {
+	return s.ListNodesWithLatestMetricsForMonth(ctx, time.Now().UTC().Format("2006-01"))
+}
+
+// ListNodesWithLatestMetricsForMonth returns all nodes along with their latest metrics_raw snapshot
+// and cumulative RX/TX traffic for the specified calendar month (YYYY-MM).
+func (s *Store) ListNodesWithLatestMetricsForMonth(ctx context.Context, month string) ([]NodeSummary, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT
 			n.id, n.name, n.status, n.os_arch, n.agent_version, n.last_seen_at, n.created_at,
-			m.ts, m.cpu_pct, m.mem_used_mb, m.mem_total_mb, m.disk_pct, m.load1, m.net_rx_bps, m.net_tx_bps
+			m.ts, m.cpu_pct, m.mem_used_mb, m.mem_total_mb, m.disk_pct, m.load1, m.net_rx_bps, m.net_tx_bps,
+			t.rx_bytes, t.tx_bytes
 		FROM nodes n
 		LEFT JOIN (
 			SELECT mr.node_id, mr.ts, mr.cpu_pct, mr.mem_used_mb, mr.mem_total_mb,
@@ -135,8 +152,9 @@ func (s *Store) ListNodesWithLatestMetrics(ctx context.Context) ([]NodeSummary, 
 				GROUP BY node_id
 			) latest ON latest.max_id = mr.id
 		) m ON m.node_id = n.id
+		LEFT JOIN node_traffic_monthly t ON t.node_id = n.id AND t.month = ?
 		ORDER BY n.created_at ASC, n.id ASC
-	`)
+	`, month)
 	if err != nil {
 		return nil, fmt.Errorf("list nodes with latest metrics: %w", err)
 	}
@@ -154,10 +172,13 @@ func (s *Store) ListNodesWithLatestMetrics(ctx context.Context) ([]NodeSummary, 
 			load1      sql.NullFloat64
 			netRxBps   sql.NullInt64
 			netTxBps   sql.NullInt64
+			monthRx    sql.NullInt64
+			monthTx    sql.NullInt64
 		)
 		if err := rows.Scan(
 			&item.ID, &item.Name, &item.Status, &item.OSArch, &item.AgentVersion, &item.LastSeenAt, &item.CreatedAt,
 			&ts, &cpuPct, &memUsedMB, &memTotalMB, &diskPct, &load1, &netRxBps, &netTxBps,
+			&monthRx, &monthTx,
 		); err != nil {
 			return nil, fmt.Errorf("scan node summary: %w", err)
 		}
@@ -172,6 +193,13 @@ func (s *Store) ListNodesWithLatestMetrics(ctx context.Context) ([]NodeSummary, 
 				Load1:      load1.Float64,
 				NetRxBps:   netRxBps.Int64,
 				NetTxBps:   netTxBps.Int64,
+			}
+		}
+		if month != "" {
+			item.MonthlyTraffic = &MonthlyTraffic{
+				Month:   month,
+				RxBytes: monthRx.Int64,
+				TxBytes: monthTx.Int64,
 			}
 		}
 		out = append(out, item)
@@ -354,9 +382,26 @@ func (s *Store) MarkStaleNodesOffline(ctx context.Context, cutoffTS int64) (int6
 	return affected, err
 }
 
+func clampUint64ToInt64(v uint64) int64 {
+	if v > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(v)
+}
+
 // InsertMetricRaw persists a raw metric sample and refreshes the node's last_seen_at timestamp.
 func (s *Store) InsertMetricRaw(ctx context.Context, m MetricRaw) error {
-	return s.withWriteTx(ctx, func(tx *sql.Tx) error {
+	_, err := s.InsertMetricRawWithTraffic(ctx, m, "", 0, 0)
+	return err
+}
+
+// InsertMetricRawWithTraffic persists a raw metric sample, updates node liveness, and
+// atomically accumulates monthly RX/TX traffic deltas inside a single SQLite write transaction.
+// When rxTotal == 0 && txTotal == 0 (legacy agents), traffic state is left untouched and the
+// existing monthly totals (or 0/0) are returned.
+func (s *Store) InsertMetricRawWithTraffic(ctx context.Context, m MetricRaw, month string, rxTotal, txTotal uint64) (*MonthlyTraffic, error) {
+	var result *MonthlyTraffic
+	err := s.withWriteTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO metrics_raw (
@@ -366,15 +411,124 @@ func (s *Store) InsertMetricRaw(ctx context.Context, m MetricRaw) error {
 		); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(
+		if _, err := tx.ExecContext(
 			ctx,
 			`UPDATE nodes
 			 SET status = ?, last_seen_at = ?
 			 WHERE id = ? AND status != ?`,
 			NodeStatusOnline, m.TS, m.NodeID, NodeStatusRevoked,
-		)
-		return err
+		); err != nil {
+			return err
+		}
+
+		if month == "" {
+			return nil
+		}
+
+		queryMonth := func() (*MonthlyTraffic, error) {
+			var rx, txBytes int64
+			err := tx.QueryRowContext(
+				ctx,
+				`SELECT rx_bytes, tx_bytes FROM node_traffic_monthly WHERE node_id = ? AND month = ?`,
+				m.NodeID, month,
+			).Scan(&rx, &txBytes)
+			if errors.Is(err, sql.ErrNoRows) {
+				return &MonthlyTraffic{Month: month, RxBytes: 0, TxBytes: 0}, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			return &MonthlyTraffic{Month: month, RxBytes: rx, TxBytes: txBytes}, nil
+		}
+
+		// Legacy agent compatibility: skip counter updates when both cumulative totals are zero.
+		if rxTotal == 0 && txTotal == 0 {
+			mt, err := queryMonth()
+			if err != nil {
+				return err
+			}
+			result = mt
+			return nil
+		}
+
+		currRx := clampUint64ToInt64(rxTotal)
+		currTx := clampUint64ToInt64(txTotal)
+
+		var lastRx, lastTx int64
+		stateErr := tx.QueryRowContext(
+			ctx,
+			`SELECT last_rx_total, last_tx_total FROM node_traffic_state WHERE node_id = ?`,
+			m.NodeID,
+		).Scan(&lastRx, &lastTx)
+
+		switch {
+		case errors.Is(stateErr, sql.ErrNoRows):
+			// First baseline: seed state without counting pre-existing uptime traffic.
+			if _, err := tx.ExecContext(
+				ctx,
+				`INSERT INTO node_traffic_state (node_id, last_rx_total, last_tx_total, last_ts)
+				 VALUES (?, ?, ?, ?)`,
+				m.NodeID, currRx, currTx, m.TS,
+			); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(
+				ctx,
+				`INSERT INTO node_traffic_monthly (node_id, month, rx_bytes, tx_bytes, updated_at)
+				 VALUES (?, ?, 0, 0, ?)
+				 ON CONFLICT(node_id, month) DO NOTHING`,
+				m.NodeID, month, m.TS,
+			); err != nil {
+				return err
+			}
+
+		case stateErr != nil:
+			return stateErr
+
+		default:
+			deltaRx := currRx
+			if currRx >= lastRx {
+				deltaRx = currRx - lastRx
+			}
+			deltaTx := currTx
+			if currTx >= lastTx {
+				deltaTx = currTx - lastTx
+			}
+
+			if _, err := tx.ExecContext(
+				ctx,
+				`UPDATE node_traffic_state
+				 SET last_rx_total = ?, last_tx_total = ?, last_ts = ?
+				 WHERE node_id = ?`,
+				currRx, currTx, m.TS, m.NodeID,
+			); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(
+				ctx,
+				`INSERT INTO node_traffic_monthly (node_id, month, rx_bytes, tx_bytes, updated_at)
+				 VALUES (?, ?, ?, ?, ?)
+				 ON CONFLICT(node_id, month) DO UPDATE SET
+				     rx_bytes = node_traffic_monthly.rx_bytes + excluded.rx_bytes,
+				     tx_bytes = node_traffic_monthly.tx_bytes + excluded.tx_bytes,
+				     updated_at = excluded.updated_at`,
+				m.NodeID, month, deltaRx, deltaTx, m.TS,
+			); err != nil {
+				return err
+			}
+		}
+
+		mt, err := queryMonth()
+		if err != nil {
+			return err
+		}
+		result = mt
+		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 // ListNodeMetricsRaw returns up to limit recent samples for a node in chronological order.

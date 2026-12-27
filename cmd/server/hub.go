@@ -26,13 +26,14 @@ const (
 
 // UIEvent is an incremental state update pushed to authenticated dashboard tabs.
 type UIEvent struct {
-	Type       string                 `json:"type"`
-	NodeID     string                 `json:"node_id"`
-	Node       *storage.Node          `json:"node,omitempty"`
-	Metric     *storage.MetricRaw     `json:"metric,omitempty"`
-	Event      *storage.SecurityEvent `json:"event,omitempty"`
-	UpgradeJob *storage.UpgradeJob    `json:"upgrade_job,omitempty"`
-	TS         int64                  `json:"ts"`
+	Type           string                  `json:"type"`
+	NodeID         string                  `json:"node_id"`
+	Node           *storage.Node           `json:"node,omitempty"`
+	Metric         *storage.MetricRaw      `json:"metric,omitempty"`
+	MonthlyTraffic *storage.MonthlyTraffic `json:"monthly_traffic,omitempty"`
+	Event          *storage.SecurityEvent  `json:"event,omitempty"`
+	UpgradeJob     *storage.UpgradeJob     `json:"upgrade_job,omitempty"`
+	TS             int64                   `json:"ts"`
 }
 
 type uiSubscriber struct {
@@ -53,6 +54,7 @@ type Hub struct {
 	heartbeatTimeout time.Duration
 	rawRetention     time.Duration
 	hourlyRetention  time.Duration
+	trafficLoc       *time.Location
 
 	mu    sync.RWMutex
 	conns map[string]*agentSession
@@ -74,6 +76,10 @@ func NewHubWithNotifier(store *storage.Store, cfg Config, notifier notify.Notifi
 	if dedupSec < 0 {
 		dedupSec = 300
 	}
+	trafficLoc, err := cfg.TrafficLocation()
+	if err != nil {
+		trafficLoc = time.UTC
+	}
 	return &Hub{
 		store:            store,
 		notifier:         notifier,
@@ -81,10 +87,24 @@ func NewHubWithNotifier(store *storage.Store, cfg Config, notifier notify.Notifi
 		heartbeatTimeout: cfg.heartbeatTimeout(),
 		rawRetention:     time.Duration(cfg.RawRetentionDays) * 24 * time.Hour,
 		hourlyRetention:  time.Duration(cfg.HourlyRetentionDays) * 24 * time.Hour,
+		trafficLoc:       trafficLoc,
 		conns:            make(map[string]*agentSession),
 		uiSubs:           make(map[*uiSubscriber]struct{}),
 		lastMetricPush:   make(map[string]time.Time),
 	}
+}
+
+// CurrentTrafficMonth returns the current calendar month (YYYY-MM) in the configured traffic timezone.
+func (h *Hub) CurrentTrafficMonth() string {
+	return h.trafficMonthForTS(time.Now().UTC().Unix())
+}
+
+func (h *Hub) trafficMonthForTS(ts int64) string {
+	loc := h.trafficLoc
+	if loc == nil {
+		loc = time.UTC
+	}
+	return time.Unix(ts, 0).In(loc).Format("2006-01")
 }
 
 // ConnectedCount returns the number of currently active agent WebSocket sessions.
@@ -146,7 +166,7 @@ func (h *Hub) BroadcastUI(ev UIEvent) {
 	h.uiMu.RUnlock()
 }
 
-func (h *Hub) broadcastMetricThrottled(m storage.MetricRaw) {
+func (h *Hub) broadcastMetricThrottled(m storage.MetricRaw, mt *storage.MonthlyTraffic) {
 	now := time.Now()
 	h.uiMu.Lock()
 	if last, ok := h.lastMetricPush[m.NodeID]; ok && now.Sub(last) < uiMetricThrottleEvery {
@@ -157,11 +177,17 @@ func (h *Hub) broadcastMetricThrottled(m storage.MetricRaw) {
 	h.uiMu.Unlock()
 
 	metricCopy := m
+	var trafficCopy *storage.MonthlyTraffic
+	if mt != nil {
+		cp := *mt
+		trafficCopy = &cp
+	}
 	h.BroadcastUI(UIEvent{
-		Type:   "node_metrics",
-		NodeID: m.NodeID,
-		Metric: &metricCopy,
-		TS:     m.TS,
+		Type:           "node_metrics",
+		NodeID:         m.NodeID,
+		Metric:         &metricCopy,
+		MonthlyTraffic: trafficCopy,
+		TS:             m.TS,
 	})
 }
 
@@ -408,10 +434,12 @@ func (h *Hub) handleEnvelope(ctx context.Context, node storage.Node, conn *webso
 			NetRxBps:   payload.NetRxBps,
 			NetTxBps:   payload.NetTxBps,
 		}
-		if err := h.store.InsertMetricRaw(ctx, sample); err != nil {
+		month := h.trafficMonthForTS(ts)
+		monthlyTraffic, err := h.store.InsertMetricRawWithTraffic(ctx, sample, month, payload.NetRxTotalBytes, payload.NetTxTotalBytes)
+		if err != nil {
 			return err
 		}
-		h.broadcastMetricThrottled(sample)
+		h.broadcastMetricThrottled(sample, monthlyTraffic)
 		return h.sendAck(ctx, conn, env.Seq)
 
 	case protocol.TypeBaselineSync:

@@ -15,7 +15,7 @@
 
 | 模块 | 能力 |
 | :--- | :--- |
-| **基础监控** | 纯 Go 解析 `/proc/*` 与 `syscall.Statfs`，采集 CPU、内存、磁盘、Load1、网卡 RX/TX 吞吐 |
+| **基础监控** | 纯 Go 解析 `/proc/*` 与 `syscall.Statfs`，采集 CPU、内存、磁盘、Load1、网卡实时 RX/TX 吞吐，以及按自然月上下行分桶累计流量（抗重启/跨月连续累加，支持配置 `traffic_timezone`，面板单机卡与顶部总览全节点月总流量实时展示） |
 | **节点控制面** | PBKDF2 管理员登录与限流会话、热新增/删除/改备注、一次性节点 Token 签发（仅存 SHA-256 哈希）、吊销秒踢在线 Agent、Token 轮换 |
 | **入侵检测** | 首次纳管静默建立 `ssh_key` / `process` / `service` 基线；监控 `authorized_keys` 变更（仅上报 `SHA256:` 指纹，不含原始公钥）、`/var/log/auth.log` + `journald` 双兼容游标审计、异常 root 登录、SSH 暴力破解、可疑进程与新增 systemd 服务 |
 | **Telegram 告警** | 有界异步队列、分级阈值过滤（`info` / `warn` / `high` / `critical`）、冷却期去重合并、错误日志全脱敏 |
@@ -55,7 +55,7 @@ go run ./cmd/agent -config configs/agent.yaml
 ### 1. 构建多架构二进制
 
 ```bash
-VERSION=0.5.0 ./scripts/release.sh
+VERSION=0.6.0 ./scripts/release.sh
 # 产物位于 dist/：cyberprobe-{server,agent}-linux-{amd64,arm64}、checksums.txt、release-manifest.json
 ```
 
@@ -76,7 +76,7 @@ probe.example.com {
 sudo ./scripts/install-agent.sh install \
   --server-url "wss://probe.example.com/ws/agent" \
   --token "REPLACE_WITH_NODE_TOKEN" \
-  --asset-url "https://github.com/owner/cyberprobe/releases/download/v0.5.0/cyberprobe-agent-linux-amd64" \
+  --asset-url "https://github.com/owner/cyberprobe/releases/download/v0.6.0/cyberprobe-agent-linux-amd64" \
   --sha256 "REPLACE_WITH_64_HEX_SHA256" \
   --public-key "REPLACE_WITH_ED25519_PUBLIC_KEY_B64" \
   --rules-path "/etc/cyberprobe/rules.yaml"

@@ -50,6 +50,8 @@ func TestOpenWALPragmasAndSchema(t *testing.T) {
 		"baselines",
 		"security_events",
 		"upgrade_jobs",
+		"node_traffic_monthly",
+		"node_traffic_state",
 	}
 	for _, tbl := range expectedTables {
 		var name string
@@ -360,5 +362,126 @@ func TestUpgradeJobsLifecycle(t *testing.T) {
 	list, err := store.ListUpgradeJobs(ctx, "", 10)
 	if err != nil || len(list) != 1 || list[0].ID != job.ID {
 		t.Fatalf("unexpected ListUpgradeJobs result: %+v err=%v", list, err)
+	}
+}
+
+func TestMonthlyTrafficAccounting(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "cyberprobe-traffic.db")
+
+	store, err := Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	hash1 := strings.Repeat("1", 64)
+	hash2 := strings.Repeat("2", 64)
+	node1, err := store.CreateNode(ctx, "node-trf-1", "edge-traffic-01", hash1)
+	if err != nil {
+		t.Fatalf("CreateNode(1): %v", err)
+	}
+	node2, err := store.CreateNode(ctx, "node-trf-2", "edge-legacy-02", hash2)
+	if err != nil {
+		t.Fatalf("CreateNode(2): %v", err)
+	}
+
+	baseTS := time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC).Unix()
+	makeMetric := func(nodeID string, ts int64) MetricRaw {
+		return MetricRaw{
+			NodeID: nodeID, TS: ts, CPUPct: 10, MemUsedMB: 128, MemTotalMB: 512,
+			DiskPct: 20, Load1: 0.1, NetRxBps: 100, NetTxBps: 200,
+		}
+	}
+
+	// 1. First baseline seeds counters without attributing pre-existing uptime traffic.
+	mt, err := store.InsertMetricRawWithTraffic(ctx, makeMetric(node1.ID, baseTS), "2026-03", 10_000, 20_000)
+	if err != nil {
+		t.Fatalf("baseline insert failed: %v", err)
+	}
+	if mt == nil || mt.Month != "2026-03" || mt.RxBytes != 0 || mt.TxBytes != 0 {
+		t.Fatalf("expected 0/0 on baseline seed, got %+v", mt)
+	}
+
+	// 2. Monotonic increase accumulates exact deltas.
+	mt, err = store.InsertMetricRawWithTraffic(ctx, makeMetric(node1.ID, baseTS+10), "2026-03", 12_500, 24_000)
+	if err != nil {
+		t.Fatalf("monotonic insert failed: %v", err)
+	}
+	if mt.RxBytes != 2_500 || mt.TxBytes != 4_000 {
+		t.Fatalf("expected rx=2500 tx=4000, got %+v", mt)
+	}
+
+	// 3. Legacy agent (0/0) skips state update and returns existing month totals (or 0/0 if none).
+	mtLegacy, err := store.InsertMetricRawWithTraffic(ctx, makeMetric(node1.ID, baseTS+15), "2026-03", 0, 0)
+	if err != nil {
+		t.Fatalf("legacy insert on node1 failed: %v", err)
+	}
+	if mtLegacy.RxBytes != 2_500 || mtLegacy.TxBytes != 4_000 {
+		t.Fatalf("expected legacy report to preserve rx=2500 tx=4000, got %+v", mtLegacy)
+	}
+	mtNode2, err := store.InsertMetricRawWithTraffic(ctx, makeMetric(node2.ID, baseTS+15), "2026-03", 0, 0)
+	if err != nil {
+		t.Fatalf("legacy insert on node2 failed: %v", err)
+	}
+	if mtNode2.RxBytes != 0 || mtNode2.TxBytes != 0 {
+		t.Fatalf("expected legacy node2 to return 0/0, got %+v", mtNode2)
+	}
+
+	// 4. VPS reboot / counter reset adds curr directly when curr < last.
+	mt, err = store.InsertMetricRawWithTraffic(ctx, makeMetric(node1.ID, baseTS+20), "2026-03", 700, 900)
+	if err != nil {
+		t.Fatalf("reboot reset insert failed: %v", err)
+	}
+	if mt.RxBytes != 3_200 || mt.TxBytes != 4_900 {
+		t.Fatalf("expected rx=3200 tx=4900 after reboot reset, got %+v", mt)
+	}
+
+	// 5. Natural month rollover attributes next delta to 2026-04 while keeping 2026-03 intact.
+	nextMonthTS := time.Date(2026, 4, 1, 0, 0, 10, 0, time.UTC).Unix()
+	mtApr, err := store.InsertMetricRawWithTraffic(ctx, makeMetric(node1.ID, nextMonthTS), "2026-04", 1_700, 2_400)
+	if err != nil {
+		t.Fatalf("month rollover insert failed: %v", err)
+	}
+	if mtApr.Month != "2026-04" || mtApr.RxBytes != 1_000 || mtApr.TxBytes != 1_500 {
+		t.Fatalf("expected 2026-04 rx=1000 tx=1500, got %+v", mtApr)
+	}
+
+	// Mark node1 offline and confirm ListNodesWithLatestMetricsForMonth still returns its totals.
+	if err := store.MarkNodeOffline(ctx, node1.ID); err != nil {
+		t.Fatalf("MarkNodeOffline: %v", err)
+	}
+	marList, err := store.ListNodesWithLatestMetricsForMonth(ctx, "2026-03")
+	if err != nil || len(marList) != 2 {
+		t.Fatalf("ListNodesWithLatestMetricsForMonth(2026-03): len=%d err=%v", len(marList), err)
+	}
+	if marList[0].Status != NodeStatusOffline || marList[0].MonthlyTraffic == nil || marList[0].MonthlyTraffic.RxBytes != 3_200 || marList[0].MonthlyTraffic.TxBytes != 4_900 {
+		t.Fatalf("unexpected 2026-03 offline node summary: %+v", marList[0])
+	}
+	if marList[1].MonthlyTraffic == nil || marList[1].MonthlyTraffic.RxBytes != 0 || marList[1].MonthlyTraffic.TxBytes != 0 {
+		t.Fatalf("unexpected 2026-03 legacy node summary: %+v", marList[1])
+	}
+
+	aprList, err := store.ListNodesWithLatestMetricsForMonth(ctx, "2026-04")
+	if err != nil || len(aprList) != 2 {
+		t.Fatalf("ListNodesWithLatestMetricsForMonth(2026-04): len=%d err=%v", len(aprList), err)
+	}
+	if aprList[0].MonthlyTraffic == nil || aprList[0].MonthlyTraffic.RxBytes != 1_000 || aprList[0].MonthlyTraffic.TxBytes != 1_500 {
+		t.Fatalf("unexpected 2026-04 node1 summary: %+v", aprList[0])
+	}
+
+	// 6. Deleting node cascades cleanup to both traffic tables.
+	if err := store.DeleteNode(ctx, node1.ID); err != nil {
+		t.Fatalf("DeleteNode: %v", err)
+	}
+	var monthlyLeft, stateLeft int
+	if err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM node_traffic_monthly WHERE node_id = ?`, node1.ID).Scan(&monthlyLeft); err != nil {
+		t.Fatalf("count node_traffic_monthly: %v", err)
+	}
+	if err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM node_traffic_state WHERE node_id = ?`, node1.ID).Scan(&stateLeft); err != nil {
+		t.Fatalf("count node_traffic_state: %v", err)
+	}
+	if monthlyLeft != 0 || stateLeft != 0 {
+		t.Fatalf("expected cascaded delete for traffic tables, got monthly=%d state=%d", monthlyLeft, stateLeft)
 	}
 }

@@ -246,6 +246,16 @@
   .hud-val.emerald { color: var(--emerald); }
   .hud-val.amber { color: var(--amber); }
   .hud-val.magenta { color: var(--magenta); }
+  .hud-sub {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-top: 3px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 
   /* Toolbar */
   .toolbar {
@@ -415,6 +425,17 @@
     color: var(--text-main);
     margin-top: 2px;
   }
+  .traffic-strip {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+    padding: 7px 10px;
+    background: rgba(5, 8, 17, 0.58);
+    border: 1px solid rgba(0, 240, 255, 0.14);
+    border-radius: 4px;
+  }
+  .traffic-val-rx { color: var(--cyan); }
+  .traffic-val-tx { color: var(--emerald); }
 
   .spark-wrap {
     height: 36px;
@@ -752,6 +773,11 @@
       <div class="hud-label">Total Net (RX/TX)</div>
       <div class="hud-val" style="font-size:17px;padding-top:5px;" id="hud-net">0 B/s</div>
     </div>
+    <div class="hud-card">
+      <div class="hud-label">Month Traffic <span id="hud-traffic-month"></span></div>
+      <div class="hud-val cyan" style="font-size:18px;padding-top:3px;" id="hud-traffic-total">0 B</div>
+      <div class="hud-sub" id="hud-traffic-split">↓ 0 B / ↑ 0 B</div>
+    </div>
   </section>
 
   <section class="toolbar">
@@ -949,6 +975,8 @@
     secEvents: new Map(),   // id -> SecurityEvent
     upgradeJobs: new Map(), // id -> UpgradeJob
     openAlerts: 0,
+    trafficMonth: '',
+    monthSyncing: false,
     search: '',
     ws: null,
     wsRetryMs: 1000,
@@ -967,6 +995,19 @@
     if (n < 1048576) return (n / 1024).toFixed(1) + ' KB/s';
     if (n < 1073741824) return (n / 1048576).toFixed(2) + ' MB/s';
     return (n / 1073741824).toFixed(2) + ' GB/s';
+  }
+
+  function fmtBytes(bytes) {
+    const n = Math.max(0, Number(bytes) || 0);
+    if (n < 1024) return Math.round(n) + ' B';
+    const units = ['KB', 'MB', 'GB', 'TB', 'PB'];
+    let val = n / 1024;
+    let idx = 0;
+    while (val >= 1024 && idx < units.length - 1) {
+      val /= 1024;
+      idx++;
+    }
+    return val.toFixed(2) + ' ' + units[idx];
   }
 
   function fmtRelative(ts) {
@@ -1093,6 +1134,24 @@
     const rxVal = mkCell('NET RX');
     const txVal = mkCell('NET TX');
 
+    // Monthly traffic strip
+    const trafficStrip = document.createElement('div');
+    trafficStrip.className = 'traffic-strip';
+    function mkTrafficCell(lblText, valClass, initText) {
+      const cell = document.createElement('div');
+      const l = document.createElement('div');
+      l.className = 'tel-cell-lbl';
+      l.textContent = lblText;
+      const v = document.createElement('div');
+      v.className = 'tel-cell-val ' + valClass;
+      v.textContent = initText;
+      cell.append(l, v);
+      trafficStrip.append(cell);
+      return v;
+    }
+    const monthRxVal = mkTrafficCell('MONTH RX', 'traffic-val-rx', '↓ 0 B');
+    const monthTxVal = mkTrafficCell('MONTH TX', 'traffic-val-tx', '↑ 0 B');
+
     // Mini CPU Sparkline
     const sparkWrap = document.createElement('div');
     sparkWrap.className = 'spark-wrap';
@@ -1135,11 +1194,11 @@
     mkBtn('DELETE', 'btn-danger', () => deleteNode(id));
 
     foot.append(seenEl, actions);
-    card.append(head, meters, strip, sparkWrap, foot);
+    card.append(head, meters, strip, trafficStrip, sparkWrap, foot);
 
     const refs = {
       card, led, nameEl, idSpan, archSpan, verSpan, badge,
-      cpuM, memM, diskM, loadVal, rxVal, txVal, sparkPoly, seenEl, revokeBtn, upgradeBtn,
+      cpuM, memM, diskM, loadVal, rxVal, txVal, monthRxVal, monthTxVal, sparkPoly, seenEl, revokeBtn, upgradeBtn,
     };
     state.cards.set(id, refs);
     $('nodes-grid').append(card);
@@ -1209,6 +1268,13 @@
       refs.txVal.textContent = '--';
     }
 
+    const mt = item.monthly_traffic;
+    const matchMonth = mt && (!state.trafficMonth || !mt.month || mt.month === state.trafficMonth);
+    const mRx = matchMonth ? (Number(mt.rx_bytes) || 0) : 0;
+    const mTx = matchMonth ? (Number(mt.tx_bytes) || 0) : 0;
+    refs.monthRxVal.textContent = '↓ ' + fmtBytes(mRx);
+    refs.monthTxVal.textContent = '↑ ' + fmtBytes(mTx);
+
     updateCardVisibility(id);
   }
 
@@ -1228,6 +1294,7 @@
   function refreshEmptyStateAndHUD() {
     let total = 0, online = 0, offline = 0, revoked = 0;
     let cpuSum = 0, cpuCnt = 0, netTotal = 0, visible = 0;
+    let monthRxTotal = 0, monthTxTotal = 0;
 
     state.nodes.forEach((n, id) => {
       total++;
@@ -1243,6 +1310,10 @@
       } else {
         offline++;
       }
+      if (n.monthly_traffic && (!state.trafficMonth || n.monthly_traffic.month === state.trafficMonth)) {
+        monthRxTotal += Math.max(0, Number(n.monthly_traffic.rx_bytes) || 0);
+        monthTxTotal += Math.max(0, Number(n.monthly_traffic.tx_bytes) || 0);
+      }
       const refs = state.cards.get(id);
       if (refs && refs.card.style.display !== 'none') visible++;
     });
@@ -1253,6 +1324,9 @@
     $('hud-revoked').textContent = String(revoked);
     $('hud-cpu').textContent = cpuCnt > 0 ? ((cpuSum / cpuCnt).toFixed(1) + '%') : '0.0%';
     $('hud-net').textContent = fmtBps(netTotal);
+    $('hud-traffic-month').textContent = state.trafficMonth ? ('(' + state.trafficMonth + ')') : '';
+    $('hud-traffic-total').textContent = fmtBytes(monthRxTotal + monthTxTotal);
+    $('hud-traffic-split').textContent = '↓ ' + fmtBytes(monthRxTotal) + ' / ↑ ' + fmtBytes(monthTxTotal);
 
     const empty = $('empty-state');
     if (visible === 0) {
@@ -1295,6 +1369,7 @@
   // Initial load
   async function loadNodes() {
     const data = await apiJSON('/api/nodes');
+    if (data.traffic_month) state.trafficMonth = data.traffic_month;
     const seenIDs = new Set();
     (data.nodes || []).forEach((n) => {
       seenIDs.add(n.id);
@@ -1367,6 +1442,9 @@
       if (!ev.node.latest_metric && existing.latest_metric) {
         merged.latest_metric = existing.latest_metric;
       }
+      if (!ev.node.monthly_traffic && existing.monthly_traffic) {
+        merged.monthly_traffic = existing.monthly_traffic;
+      }
       state.nodes.set(ev.node_id, merged);
     }
     if (ev.type === 'node_metrics' && ev.metric) {
@@ -1374,6 +1452,16 @@
       cur.latest_metric = ev.metric;
       cur.status = 'online';
       cur.last_seen_at = ev.metric.ts || ev.ts;
+      if (ev.monthly_traffic) {
+        cur.monthly_traffic = ev.monthly_traffic;
+        if (ev.monthly_traffic.month && (!state.trafficMonth || ev.monthly_traffic.month > state.trafficMonth)) {
+          state.trafficMonth = ev.monthly_traffic.month;
+          if (!state.monthSyncing) {
+            state.monthSyncing = true;
+            loadNodes().catch(() => {}).finally(() => { state.monthSyncing = false; });
+          }
+        }
+      }
       state.nodes.set(ev.node_id, cur);
 
       const hist = state.history.get(ev.node_id) || [];

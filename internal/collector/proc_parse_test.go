@@ -1,6 +1,9 @@
 package collector
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestParseProcStatAndComputeCPU(t *testing.T) {
 	sample1 := []byte("cpu  100 0 50 850 0 0 0 0 0 0\ncpu0 100 0 50 850 0 0 0 0 0 0\n")
@@ -61,6 +64,33 @@ func TestParseProcNetDev(t *testing.T) {
 	if rx != 124456 || tx != 656321 {
 		t.Fatalf("expected rx=124456 tx=656321, got rx=%d tx=%d", rx, tx)
 	}
+}
+
+func TestParseProcNetDevLargeCountersAndSampleFields(t *testing.T) {
+	// Exceeds 32-bit counters to verify uint64 accumulation across non-lo interfaces.
+	data := []byte(
+		"Inter-|   Receive                                                |  Transmit\n" +
+			" face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n" +
+			"    lo: 999999999999 100 0 0 0 0 0 0 999999999999 100 0 0 0 0 0 0\n" +
+			"  eth0: 5000000000 200 0 0 0 0 0 0 6000000000 150 0 0 0 0 0 0\n" +
+			"  wg0:  1234567890  10 0 0 0 0 0 0  987654321  20 0 0 0 0 0 0\n",
+	)
+	rx, tx, err := parseProcNetDev(data)
+	if err != nil {
+		t.Fatalf("parseProcNetDev: %v", err)
+	}
+	if rx != 6234567890 || tx != 6987654321 {
+		t.Fatalf("expected rx=6234567890 tx=6987654321, got rx=%d tx=%d", rx, tx)
+	}
+
+	col := New("/")
+	sample, err := col.Collect(context.Background())
+	if err != nil {
+		t.Fatalf("Collect failed: %v", err)
+	}
+	// Verify new cumulative counter fields are accessible on Sample.
+	_ = sample.NetRxTotalBytes
+	_ = sample.NetTxTotalBytes
 }
 
 func TestParseProcUptime(t *testing.T) {

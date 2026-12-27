@@ -104,6 +104,8 @@ func (c *linuxCollector) Collect(ctx context.Context) (Sample, error) {
 	if err != nil {
 		return Sample{}, err
 	}
+	sample.NetRxTotalBytes = currRx
+	sample.NetTxTotalBytes = currTx
 
 	c.mu.Lock()
 	if c.hasPrev {

@@ -94,6 +94,25 @@ var schemaStatements = []string{
 		FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE
 	);`,
 	`CREATE INDEX IF NOT EXISTS idx_upgrade_jobs_node_updated ON upgrade_jobs(node_id, updated_at);`,
+
+	`CREATE TABLE IF NOT EXISTS node_traffic_monthly (
+		node_id    TEXT NOT NULL,
+		month      TEXT NOT NULL,
+		rx_bytes   INTEGER NOT NULL DEFAULT 0,
+		tx_bytes   INTEGER NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (node_id, month),
+		FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE
+	);`,
+	`CREATE INDEX IF NOT EXISTS idx_node_traffic_monthly_month ON node_traffic_monthly(month);`,
+
+	`CREATE TABLE IF NOT EXISTS node_traffic_state (
+		node_id       TEXT PRIMARY KEY,
+		last_rx_total INTEGER NOT NULL DEFAULT 0,
+		last_tx_total INTEGER NOT NULL DEFAULT 0,
+		last_ts       INTEGER NOT NULL DEFAULT 0,
+		FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE
+	);`,
 }
 
 func (s *Store) initSchema(ctx context.Context) error {

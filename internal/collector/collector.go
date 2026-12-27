@@ -7,14 +7,16 @@ import (
 
 // Sample holds a point-in-time host resource snapshot matching protocol.MetricsPayload.
 type Sample struct {
-	TS         int64
-	CPUPct     float64
-	MemUsedMB  float64
-	MemTotalMB float64
-	DiskPct    float64
-	Load1      float64
-	NetRxBps   int64
-	NetTxBps   int64
+	TS              int64
+	CPUPct          float64
+	MemUsedMB       float64
+	MemTotalMB      float64
+	DiskPct         float64
+	Load1           float64
+	NetRxBps        int64
+	NetTxBps        int64
+	NetRxTotalBytes uint64
+	NetTxTotalBytes uint64
 }
 
 // Collector gathers lightweight host telemetry.

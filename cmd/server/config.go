@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	_ "time/tzdata"
 
 	"gopkg.in/yaml.v3"
 
@@ -35,6 +36,7 @@ type Config struct {
 	HourlyRetentionDays int                   `yaml:"hourly_retention_days"`
 	CleanupIntervalMin  int                   `yaml:"cleanup_interval_min"`
 	EventDedupSec       int                   `yaml:"event_dedup_sec"`
+	TrafficTimezone     string                `yaml:"traffic_timezone"`
 	Admin               AdminConfig           `yaml:"admin"`
 	Telegram            notify.TelegramConfig `yaml:"telegram"`
 }
@@ -49,6 +51,7 @@ func defaultConfig() Config {
 		HourlyRetentionDays: 90,
 		CleanupIntervalMin:  60,
 		EventDedupSec:       300,
+		TrafficTimezone:     "UTC",
 		Admin: AdminConfig{
 			Username:        "admin",
 			SessionTTLHours: 24,
@@ -108,6 +111,13 @@ func loadConfig(path string) (Config, error) {
 	if cfg.EventDedupSec < 0 {
 		cfg.EventDedupSec = 300
 	}
+	cfg.TrafficTimezone = strings.TrimSpace(cfg.TrafficTimezone)
+	if cfg.TrafficTimezone == "" {
+		cfg.TrafficTimezone = "UTC"
+	}
+	if _, err := cfg.TrafficLocation(); err != nil {
+		return Config{}, err
+	}
 	if cfg.Telegram.Enabled {
 		bt := strings.TrimSpace(cfg.Telegram.BotToken)
 		cid := strings.TrimSpace(cfg.Telegram.ChatID)
@@ -137,4 +147,17 @@ func (c Config) cleanupInterval() time.Duration {
 
 func (c Config) sessionTTL() time.Duration {
 	return time.Duration(c.Admin.SessionTTLHours) * time.Hour
+}
+
+// TrafficLocation parses TrafficTimezone (defaulting to UTC) into a *time.Location.
+func (c Config) TrafficLocation() (*time.Location, error) {
+	tz := strings.TrimSpace(c.TrafficTimezone)
+	if tz == "" || strings.EqualFold(tz, "UTC") {
+		return time.UTC, nil
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return nil, fmt.Errorf("invalid traffic_timezone %q: %w", tz, err)
+	}
+	return loc, nil
 }

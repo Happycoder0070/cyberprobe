@@ -184,7 +184,11 @@ func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleListNodes(w http.ResponseWriter, r *http.Request) {
-	nodes, err := a.store.ListNodesWithLatestMetrics(r.Context())
+	currentMonth := time.Now().UTC().Format("2006-01")
+	if a.hub != nil {
+		currentMonth = a.hub.CurrentTrafficMonth()
+	}
+	nodes, err := a.store.ListNodesWithLatestMetricsForMonth(r.Context(), currentMonth)
 	if err != nil {
 		log.Printf("[api] list nodes failed: %v", err)
 		writeJSONError(w, http.StatusInternalServerError, "failed to load nodes")
@@ -194,6 +198,7 @@ func (a *API) handleListNodes(w http.ResponseWriter, r *http.Request) {
 		"nodes":           nodes,
 		"connected_nodes": a.hub.ConnectedCount(),
 		"server_time":     time.Now().UTC().Unix(),
+		"traffic_month":   currentMonth,
 	})
 }
 

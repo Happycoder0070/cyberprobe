@@ -39,14 +39,16 @@ type HeartbeatPayload struct {
 
 // MetricsPayload carries a single point-in-time system resource sample.
 type MetricsPayload struct {
-	TS         int64   `json:"ts"`
-	CPUPct     float64 `json:"cpu_pct"`
-	MemUsedMB  float64 `json:"mem_used_mb"`
-	MemTotalMB float64 `json:"mem_total_mb"`
-	DiskPct    float64 `json:"disk_pct"`
-	Load1      float64 `json:"load1"`
-	NetRxBps   int64   `json:"net_rx_bps"`
-	NetTxBps   int64   `json:"net_tx_bps"`
+	TS              int64   `json:"ts"`
+	CPUPct          float64 `json:"cpu_pct"`
+	MemUsedMB       float64 `json:"mem_used_mb"`
+	MemTotalMB      float64 `json:"mem_total_mb"`
+	DiskPct         float64 `json:"disk_pct"`
+	Load1           float64 `json:"load1"`
+	NetRxBps        int64   `json:"net_rx_bps"`
+	NetTxBps        int64   `json:"net_tx_bps"`
+	NetRxTotalBytes uint64  `json:"net_rx_total_bytes,omitempty"`
+	NetTxTotalBytes uint64  `json:"net_tx_total_bytes,omitempty"`
 }
 
 // BaselineItem represents a single normalized baseline entry (process/service/ssh_key).

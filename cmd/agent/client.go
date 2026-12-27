@@ -224,14 +224,16 @@ func (c *Client) runOnce(ctx context.Context) error {
 				continue
 			}
 			payload := protocol.MetricsPayload{
-				TS:         sample.TS,
-				CPUPct:     sample.CPUPct,
-				MemUsedMB:  sample.MemUsedMB,
-				MemTotalMB: sample.MemTotalMB,
-				DiskPct:    sample.DiskPct,
-				Load1:      sample.Load1,
-				NetRxBps:   sample.NetRxBps,
-				NetTxBps:   sample.NetTxBps,
+				TS:              sample.TS,
+				CPUPct:          sample.CPUPct,
+				MemUsedMB:       sample.MemUsedMB,
+				MemTotalMB:      sample.MemTotalMB,
+				DiskPct:         sample.DiskPct,
+				Load1:           sample.Load1,
+				NetRxBps:        sample.NetRxBps,
+				NetTxBps:        sample.NetTxBps,
+				NetRxTotalBytes: sample.NetRxTotalBytes,
+				NetTxTotalBytes: sample.NetTxTotalBytes,
 			}
 			if err := c.send(sessionCtx, conn, protocol.TypeMetrics, payload); err != nil {
 				return fmt.Errorf("send metrics: %w", err)

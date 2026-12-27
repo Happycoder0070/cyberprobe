@@ -19,6 +19,9 @@ cleanup_interval_min: 60
 # Deduplicate identical open security events within this window (seconds).
 event_dedup_sec: 300
 
+# IANA timezone used to determine calendar-month traffic boundaries (e.g. "UTC", "Asia/Shanghai").
+traffic_timezone: "UTC"
+
 # Web control-plane authentication.
 # Generate a salted password_hash with:
 #   cyberprobe-server -gen-password-hash
